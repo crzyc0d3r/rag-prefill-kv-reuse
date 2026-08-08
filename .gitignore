@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.mypy_cache/
+.pytest_cache/
+
+# Generated artifacts
+figures/
+*.png
+
+# Model caches
+.cache/
+hf_cache/
