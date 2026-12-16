@@ -1,10 +1,8 @@
-# RAG Prefill Latency and Non-Prefix KV-Cache Reuse
+# RAG prefill latency and non-prefix KV cache reuse
 
-A hands-on lab showing **why the prefill stage dominates RAG latency**, why
-the standard fix (prefix caching) recovers almost nothing for RAG
-workloads, and what actually works. Everything runs on CPU with a small
-instruct model; every claim is demonstrated by breaking a real model's
-answer and then repairing it.
+Measure how prefill contributes to retrieval-augmented generation (RAG) latency. Run a small instruction model on CPU to compare prefix caching with several ways to reuse cached chunks at new positions, then inspect how each choice affects the answer.
+
+[Run the project](#run-it) · [Code map](#code-map)
 
 ## The problem in one paragraph
 
@@ -78,49 +76,18 @@ Two more measurements make the failures visible directly in the tensors:
 
 | File | Responsibility |
 |------|----------------|
-| `toolkit.py` | The three primitives everything else invokes: `prefill` (RoPE angle decoupled from cache write position via `position_ids` vs `cache_position`), `cat_caches` (pure tensor splice), `greedy` (deterministic decode from a cloned cache). Plus model loading, cache-layout compat, and deviation/similarity measurement helpers. |
-| `scenario.py` | The invented-entity multi-hop scenario: prefix, three chunks, question, and the ground-truth absolute offset of every segment. |
-| `run_experiments.py` | Runs 1–4: the four cache builders (JOINT / NAIVE / POS / FIX) and the answer comparison. |
-| `selective_recompute.py` | Run 5: deviation ranking at an early layer, token patching, budget sweep, random-selection baseline. |
-| `key_divergence.py` | Per-layer key cosine between POS and JOINT caches for chunk 3, plus figure. |
-| `attention_sinks.py` | Query-attention mass at sequence start vs chunk boundaries, REF vs NAIVE, plus figure. |
-| `main.py` | CLI orchestrator: `--stage`, `--model`, `--smoke`, `--max-new`. |
-| `lmcache_cacheblend.py` | Production reference: the same selection rule served by CacheBlend via [LMCache](https://github.com/LMCache/LMCache) on vLLM (needs a GPU; guarded imports). |
+| [`toolkit.py`](toolkit.py) | The three primitives everything else invokes: `prefill` (RoPE angle decoupled from cache write position via `position_ids` vs `cache_position`), `cat_caches` (pure tensor splice), `greedy` (deterministic decode from a cloned cache). Plus model loading, cache-layout compat, and deviation/similarity measurement helpers. |
+| [`scenario.py`](scenario.py) | The invented-entity multi-hop scenario: prefix, three chunks, question, and the ground-truth absolute offset of every segment. |
+| [`run_experiments.py`](run_experiments.py) | Runs 1–4: the four cache builders (JOINT / NAIVE / POS / FIX) and the answer comparison. |
+| [`selective_recompute.py`](selective_recompute.py) | Run 5: deviation ranking at an early layer, token patching, budget sweep, random-selection baseline. |
+| [`key_divergence.py`](key_divergence.py) | Per-layer key cosine between POS and JOINT caches for chunk 3, plus figure. |
+| [`attention_sinks.py`](attention_sinks.py) | Query-attention mass at sequence start vs chunk boundaries, REF vs NAIVE, plus figure. |
+| [`main.py`](main.py) | CLI orchestrator: `--stage`, `--model`, `--smoke`, `--max-new`. |
+| [`lmcache_cacheblend.py`](lmcache_cacheblend.py) | Production reference: the same selection rule served by CacheBlend via [LMCache](https://github.com/LMCache/LMCache) on vLLM (needs a GPU; guarded imports). |
 
 ## How the pieces fit
 
-```mermaid
-flowchart TD
-    SC["scenario.py\nprefix + 3 chunks + 2-hop question\n(+ true offsets)"] --> PF
-
-    subgraph TK["toolkit.py — the three primitives"]
-        PF["prefill(ids, start_pos, past)\nRoPE angle decoupled from storage slot"]
-        CC["cat_caches\npure tensor splice"]
-        GD["greedy\ndeterministic decode"]
-    end
-
-    PF -->|"one pass, true positions"| JOINT["JOINT cache\n(reference)"]
-    PF -->|"isolated at pos 0"| CC
-    PF -->|"isolated at true offsets"| CC
-    PF -->|"chained via past"| FIX["FIX cache"]
-    CC --> NAIVE["NAIVE cache"]
-    CC --> POS["POS cache"]
-
-    JOINT --> GD
-    NAIVE --> GD
-    POS --> GD
-    FIX --> GD
-    GD --> ANS["run_experiments.py\nanswers, runs 1–4"]
-
-    JOINT --> DEV["selective_recompute.py\nrank by key deviation @ layer 1\npatch top-k, sweep budget"]
-    POS --> DEV
-    DEV --> GD
-
-    JOINT --> KD["key_divergence.py\nper-layer key cosine + figure"]
-    POS --> KD
-    JOINT --> AS["attention_sinks.py\nsink mass + figure"]
-    NAIVE --> AS
-```
+![RAG prefill latency and non-prefix KV cache reuse · Architecture and data flow](docs/architecture.svg)
 
 ## Run it
 
